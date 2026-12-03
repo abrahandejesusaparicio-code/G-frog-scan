@@ -27,6 +27,12 @@ android {
         targetSdk = 36
         versionCode = versionProps.getProperty("versionCode").toInt()
         versionName = versionProps.getProperty("versionName")
+        // OpenCV ships native code per CPU type; phones are arm64.
+        ndk {
+            abiFilters += "arm64-v8a"
+            // ./gradlew assembleRelease -PwithX86 → also runs on the PC emulator (for testing)
+            if (project.hasProperty("withX86")) abiFilters += "x86_64"
+        }
     }
 
     signingConfigs {
@@ -39,6 +45,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += "x86_64" } // so it also runs on the PC emulator
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -53,13 +62,21 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    // compress OpenCV inside the APK (much smaller download)
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {
-    // Google's on-device document scanner: edge detection, perspective fix,
-    // auto-enhance / shadow removal filters, multi-page, PDF output.
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
-    // Used only to append new pages to an existing PDF.
+    // Our own camera (manual shutter, live page outline)
+    val camerax = "1.5.3"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    // Page edge detection, perspective straightening, cleanup filters
+    implementation("org.opencv:opencv:4.12.0")
+    // Builds PDFs from the page JPEGs (no re-compression) and appends pages.
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.06.00")

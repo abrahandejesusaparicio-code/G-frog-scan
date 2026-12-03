@@ -9,6 +9,11 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -43,36 +48,54 @@ class ScanStore(private val context: Context) {
             .sortedByDescending { it.lastModified() }
             .map { ScanDoc(it, pageCount(it)) }
 
-    /** Copies the PDF the scanner produced into our folder. */
-    fun importPdf(source: Uri, baseName: String = defaultName()): File {
+    /**
+     * Builds one PDF from the pages, in order. Each page image is embedded as-is
+     * (JPEG), so the file stays small. Returns the new file.
+     */
+    fun savePdf(pages: List<Page>, baseName: String, progress: (Int) -> Unit = {}): File {
         val target = uniqueFile(sanitize(baseName))
-        context.contentResolver.openInputStream(source).use { input ->
-            requireNotNull(input) { "Could not read scanned PDF" }
-            target.outputStream().use { input.copyTo(it) }
-        }
+        writePdf(pages, target, progress)
         return target
     }
 
-    /** Appends the pages of [extra] (a freshly scanned PDF) to [doc]. */
-    fun appendPdf(doc: ScanDoc, extra: Uri) {
+    /** Adds the pages to the end of an existing scan. */
+    fun appendPages(doc: ScanDoc, pages: List<Page>, progress: (Int) -> Unit = {}) {
         val tmp = File(context.cacheDir, "append-${System.nanoTime()}.pdf")
-        context.contentResolver.openInputStream(extra).use { input ->
-            requireNotNull(input) { "Could not read scanned PDF" }
-            tmp.outputStream().use { input.copyTo(it) }
-        }
         try {
+            writePdf(pages, tmp, progress)
             PdfMerger.merge(listOf(doc.file, tmp), doc.file)
         } finally {
             tmp.delete()
         }
     }
 
+    private fun writePdf(pages: List<Page>, target: File, progress: (Int) -> Unit) {
+        val tmp = File(target.parentFile, target.name + ".part")
+        PDDocument().use { pdf ->
+            pages.forEachIndexed { i, page ->
+                val jpeg = PageProcessor.renderJpeg(page)
+                val image = JPEGFactory.createFromByteArray(pdf, jpeg)
+                // A4 width; height follows the page's own proportions
+                val w = PDRectangle.A4.width
+                val h = w * image.height / image.width
+                val pdPage = PDPage(PDRectangle(w, h))
+                pdf.addPage(pdPage)
+                PDPageContentStream(pdf, pdPage).use { it.drawImage(image, 0f, 0f, w, h) }
+                progress(i + 1)
+            }
+            pdf.save(tmp)
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
     /**
-     * Saves batch pages as separate images in the phone's gallery, under
-     * Pictures/G-frog Scan/<name>/, numbered in the order they were taken.
-     * Returns the folder they went to.
+     * Saves the pages as separate images in the phone's gallery, under
+     * Pictures/G-frog Scan/<name>/, numbered in order. Returns the folder.
      */
-    fun saveImages(pages: List<Uri>, baseName: String, format: ImageFormat): String {
+    fun saveImages(pages: List<Page>, baseName: String, format: ImageFormat, progress: (Int) -> Unit = {}): String {
         val name = sanitize(baseName)
         val folder = "Pictures/G-frog Scan/$name"
         val resolver = context.contentResolver
@@ -91,16 +114,12 @@ class ScanStore(private val context: Context) {
             try {
                 resolver.openOutputStream(dest).use { out ->
                     requireNotNull(out)
-                    resolver.openInputStream(page).use { input ->
-                        requireNotNull(input) { "Could not read page ${i + 1}" }
-                        when (format) {
-                            // Scanner pages are already JPEG: copy bytes, no quality loss.
-                            ImageFormat.JPG -> input.copyTo(out)
-                            ImageFormat.PNG -> {
-                                val bmp = requireNotNull(BitmapFactory.decodeStream(input))
-                                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                                bmp.recycle()
-                            }
+                    when (format) {
+                        ImageFormat.JPG -> out.write(PageProcessor.renderJpeg(page, quality = 92))
+                        ImageFormat.PNG -> {
+                            val bmp = PageProcessor.render(page, 3000)
+                            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                            bmp.recycle()
                         }
                     }
                 }
@@ -111,6 +130,7 @@ class ScanStore(private val context: Context) {
                 resolver.delete(dest, null, null)
                 throw e
             }
+            progress(i + 1)
         }
         return folder
     }
