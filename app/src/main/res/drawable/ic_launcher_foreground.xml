@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- frog eyes -->
+    <path android:fillColor="#A5D6A7" android:pathData="M42,40m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path android:fillColor="#A5D6A7" android:pathData="M66,40m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M42,40m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M66,40m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path android:fillColor="#1B1B1B" android:pathData="M43,41m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path android:fillColor="#1B1B1B" android:pathData="M67,41m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <!-- frog head -->
+    <path android:fillColor="#A5D6A7" android:pathData="M30,56 Q30,44 54,44 Q78,44 78,56 L78,60 L30,60 Z" />
+    <!-- paper sheet -->
+    <path android:fillColor="#FFFFFF" android:pathData="M32,54 L76,54 L76,84 L32,84 Z" />
+    <path android:fillColor="#2E7D32" android:pathData="M38,62 L70,62 L70,64.5 L38,64.5 Z" />
+    <path android:fillColor="#2E7D32" android:pathData="M38,69 L70,69 L70,71.5 L38,71.5 Z" />
+    <path android:fillColor="#2E7D32" android:pathData="M38,76 L60,76 L60,78.5 L38,78.5 Z" />
+</vector>
