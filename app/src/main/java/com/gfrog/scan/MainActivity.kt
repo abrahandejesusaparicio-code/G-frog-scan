@@ -533,7 +533,9 @@ private fun UpdateBanner(rel: Updater.Release, progress: Float?, onInstall: () -
                 HoppingFrog(36.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Version ${rel.version} is ready", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(
+                        if (rel.version == Updater.currentVersion(LocalContext.current)) "An update to ${rel.version} is ready" else "Version ${rel.version} is ready",
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     if (rel.notes.isNotBlank()) Text(
                         rel.notes, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,

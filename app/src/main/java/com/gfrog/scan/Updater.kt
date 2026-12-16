@@ -20,10 +20,16 @@ object Updater {
     private const val REPO = "abrahandejesusaparicio-code/G-frog-scan"
     private const val PREFS = "updater"
 
-    data class Release(val version: String, val notes: String, val apkUrl: String, val size: Long)
+    /** [build] is the versionCode in the APK's file name ("…-build7.apk"), 0 for older releases without one. */
+    data class Release(val version: String, val build: Long, val notes: String, val apkUrl: String, val size: Long)
 
     fun currentVersion(context: Context): String =
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
+
+    fun currentBuild(context: Context): Long =
+        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+
+    private val BUILD = Regex("""build(\d+)\.apk$""")
 
     /** The latest release if it is newer than what's installed, else null. */
     suspend fun checkForUpdate(context: Context): Release? = withContext(Dispatchers.IO) {
@@ -40,9 +46,14 @@ object Updater {
             val assets = json.getJSONArray("assets")
             val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
                 .firstOrNull { it.getString("name").endsWith(".apk") } ?: return@withContext null
-            if (!isNewer(version, currentVersion(context))) return@withContext null
+            // Fixes can be uploaded into the same release with a higher build number,
+            // so the build number decides when there is one; the version name otherwise.
+            val build = BUILD.find(apk.getString("name"))?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val newer = if (build > 0) build > currentBuild(context) else isNewer(version, currentVersion(context))
+            if (!newer) return@withContext null
             Release(
                 version = version,
+                build = build,
                 notes = json.optString("body").trim(),
                 apkUrl = apk.getString("browser_download_url"),
                 size = apk.optLong("size"),
