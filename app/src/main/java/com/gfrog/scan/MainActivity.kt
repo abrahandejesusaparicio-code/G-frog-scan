@@ -118,6 +118,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +147,9 @@ private fun App(store: ScanStore) {
     val context = LocalContext.current
     val session: ScanSession = viewModel()
     val moodle: MoodleModel = viewModel()
+    val updates: UpdateModel = viewModel()
+    // look for an update every time the app is opened or brought back to the front
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { updates.autoCheck() }
     var moodleDoc by rememberSaveable { mutableStateOf<String?>(null) }
     var moodleSubjects by remember { mutableStateOf(false) }
     var homeTab by rememberSaveable { mutableStateOf(HomeTab.HOME) }
@@ -314,23 +319,14 @@ private fun HomeScreen(
     var exporting by remember { mutableStateOf<ScanDoc?>(null) }
     var importing by remember { mutableStateOf(false) }
 
-    // ---- updates ----
-    var update by remember { mutableStateOf<Updater.Release?>(null) }
-    var downloading by remember { mutableStateOf<Float?>(null) }
-    var downloaded by remember { mutableStateOf<File?>(null) }
-    LaunchedEffect(Unit) {
-        if (Updater.dueForAutoCheck(context)) update = runCatching { Updater.checkForUpdate(context) }.getOrNull()
-    }
-    var checking by remember { mutableStateOf(false) }
-    fun checkNow() = scope.launch {
-        if (checking) return@launch
-        checking = true
-        runCatching { Updater.checkForUpdate(context) }
-            .also { checking = false }
-            .onSuccess {
-                update = it
-                if (it == null) Toast.makeText(context, "You're up to date (v${Updater.currentVersion(context)})", Toast.LENGTH_SHORT).show()
-            }
+    // ---- updates (state lives in UpdateModel; checked whenever the app is opened) ----
+    val updates: UpdateModel = viewModel()
+    var update by updates::update
+    var downloading by updates::downloading
+    var downloaded by updates::downloaded
+    val checking = updates.checking
+    fun checkNow() = updates.checkNow { r ->
+        r.onSuccess { if (it == null) Toast.makeText(context, "You're up to date (v${Updater.currentVersion(context)})", Toast.LENGTH_SHORT).show() }
             .onFailure { Toast.makeText(context, "Couldn't check: ${it.message}", Toast.LENGTH_SHORT).show() }
     }
     fun installUpdate(rel: Updater.Release) = scope.launch {

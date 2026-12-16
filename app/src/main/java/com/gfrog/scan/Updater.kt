@@ -1,6 +1,13 @@
 package com.gfrog.scan
 
+import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -127,5 +134,44 @@ object Updater {
             if (a != b) return a > b
         }
         return false
+    }
+}
+
+/**
+ * Update state for the whole app, so it survives going to the camera and back.
+ * [autoCheck] runs every time the app is opened or comes back to the screen
+ * (at most once a minute), so a new release shows up right away.
+ */
+class UpdateModel(app: Application) : AndroidViewModel(app) {
+    var update by mutableStateOf<Updater.Release?>(null)
+    var checking by mutableStateOf(false); private set
+    var downloading by mutableStateOf<Float?>(null)
+    var downloaded by mutableStateOf<File?>(null)
+    private var lastAuto = 0L
+
+    fun autoCheck() {
+        val now = System.currentTimeMillis()
+        if (checking || now - lastAuto < 60_000) return
+        lastAuto = now
+        viewModelScope.launch {
+            checking = true
+            runCatching { Updater.checkForUpdate(getApplication()) }.onSuccess { found ->
+                if (found != null && found.build != update?.build) downloaded = null
+                if (found != null) update = found
+            }
+            checking = false
+        }
+    }
+
+    /** Manual check: reports the result through [onResult] (null = up to date, or the error). */
+    fun checkNow(onResult: (Result<Updater.Release?>) -> Unit) {
+        if (checking) return
+        viewModelScope.launch {
+            checking = true
+            val r = runCatching { Updater.checkForUpdate(getApplication()) }
+            checking = false
+            r.onSuccess { update = it }
+            onResult(r)
+        }
     }
 }
