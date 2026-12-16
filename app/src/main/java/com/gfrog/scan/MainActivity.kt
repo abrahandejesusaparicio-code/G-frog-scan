@@ -67,6 +67,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -142,6 +146,7 @@ private fun App(store: ScanStore) {
     val session: ScanSession = viewModel()
     val moodle: MoodleModel = viewModel()
     var moodleDoc by rememberSaveable { mutableStateOf<String?>(null) }
+    var moodleSubjects by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -159,6 +164,7 @@ private fun App(store: ScanStore) {
 
     fun openMoodle(doc: ScanDoc?) {
         moodleDoc = doc?.file?.path
+        moodleSubjects = false
         moodle.send = null
         screen = Screen.MOODLE
     }
@@ -229,6 +235,8 @@ private fun App(store: ScanStore) {
                     onImported = { screen = Screen.REVIEW },
                     onAddPages = { doc -> session.clear(); session.appendTo = doc.file.path; screen = Screen.CAMERA },
                     onMoodle = ::openMoodle,
+                    onSubjects = { openMoodle(null); moodleSubjects = true },
+                    moodle = moodle,
                     onChanged = { refresh() },
                 )
                 Screen.CAMERA -> {
@@ -252,6 +260,7 @@ private fun App(store: ScanStore) {
                     doc = moodleDoc?.let { path -> docs?.firstOrNull { it.file.path == path } ?: File(path).takeIf { it.exists() }?.let { ScanDoc(it, 0) } },
                     onBack = { moodle.send = null; screen = Screen.HOME; refresh() },
                     onSent = { moodle.send = null; screen = Screen.HOME; refresh() },
+                    startWithSubjects = moodleSubjects,
                 )
             }
         }
@@ -285,6 +294,8 @@ private fun HomeScreen(
     onImported: () -> Unit,
     onAddPages: (ScanDoc) -> Unit,
     onMoodle: (ScanDoc?) -> Unit,
+    onSubjects: () -> Unit,
+    moodle: MoodleModel,
     onChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -292,7 +303,6 @@ private fun HomeScreen(
     var renaming by remember { mutableStateOf<ScanDoc?>(null) }
     var deleting by remember { mutableStateOf<ScanDoc?>(null) }
     var exporting by remember { mutableStateOf<ScanDoc?>(null) }
-    var menu by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
 
     // ---- updates ----
@@ -346,17 +356,43 @@ private fun HomeScreen(
         }
     }
 
-    // buttons bounce in when the screen appears
-    val fabIn = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { delay(150); fabIn.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow)) }
+    // the bottom bar bounces in when the screen appears
+    val barIn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(150); barIn.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow)) }
+
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    fun fromDrawer(action: () -> Unit) { scope.launch { drawer.close() }; action() }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    LaunchedEffect(moodle.connected) { moodle.ensureLoaded() }
+    val importPhotos = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 
     Box(Modifier.fillMaxSize()) {
+      ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            HomeDrawer(
+                docs = docs.orEmpty(),
+                moodle = moodle,
+                updateReady = update != null,
+                checking = checking,
+                onScan = { fromDrawer(onScan) },
+                onImport = { fromDrawer(importPhotos) },
+                onHomework = { fromDrawer { onMoodle(null) } },
+                onSubjects = { fromDrawer(onSubjects) },
+                onOpen = { d -> fromDrawer { openPdf(context, d) } },
+                onUpdates = { fromDrawer { if (update == null) checkNow() } },
+            )
+        },
+      ) {
         Scaffold(
             topBar = {
                 TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Rounded.Menu, "Menu") }
+                    },
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            HoppingFrog(34.dp)
+                            HoppingFrog(30.dp)
                             Spacer(Modifier.width(10.dp))
                             Text("G-frog Scan", fontWeight = FontWeight.Black)
                         }
@@ -376,53 +412,18 @@ private fun HomeScreen(
                                 else -> Icon(Icons.Outlined.SystemUpdate, "Check for updates")
                             }
                         }
-                        Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Menu") }
-                            DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Moodle homework") },
-                                    leadingIcon = { Icon(Icons.Outlined.School, null) },
-                                    onClick = { menu = false; onMoodle(null) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Check for updates") },
-                                    leadingIcon = { Icon(Icons.Outlined.SystemUpdate, null) },
-                                    onClick = { menu = false; checkNow() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Version ${Updater.currentVersion(context)}", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                                    onClick = { menu = false },
-                                )
-                            }
-                        }
                     },
                 )
             },
-            floatingActionButton = {
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.graphicsLayer { scaleX = fabIn.value; scaleY = fabIn.value; alpha = fabIn.value.coerceIn(0f, 1f) },
-                ) {
-                    val importInteraction = remember { MutableInteractionSource() }
-                    SmallFloatingActionButton(
-                        onClick = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        interactionSource = importInteraction,
-                        modifier = Modifier.bouncy(importInteraction),
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ) { Icon(Icons.Outlined.PhotoLibrary, "Import photos") }
-                    val scanInteraction = remember { MutableInteractionSource() }
-                    ExtendedFloatingActionButton(
-                        onClick = onScan,
-                        interactionSource = scanInteraction,
-                        modifier = Modifier.bouncy(scanInteraction),
-                        icon = { Icon(Icons.Rounded.CameraAlt, null) },
-                        text = { Text("Scan", fontWeight = FontWeight.Bold) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        elevation = FloatingActionButtonDefaults.elevation(6.dp),
-                    )
-                }
+            bottomBar = {
+                ScanBar(
+                    onScan = onScan,
+                    onImport = importPhotos,
+                    modifier = Modifier.graphicsLayer {
+                        translationY = (1f - barIn.value) * 120f
+                        alpha = barIn.value.coerceIn(0f, 1f)
+                    },
+                )
             },
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
@@ -436,32 +437,45 @@ private fun HomeScreen(
                         UpdateBanner(rel, downloading, onInstall = { installUpdate(rel) }, onDismiss = { update = null })
                     }
                 }
-                when {
-                    docs == null -> {}
-                    docs.isEmpty() -> EmptyState()
-                    else -> LazyColumn(
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 170.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        itemsIndexed(docs, key = { _, d -> d.file.path }) { i, doc ->
-                            ScanRow(
-                                index = i,
-                                doc = doc,
-                                store = store,
-                                onOpen = { openPdf(context, doc) },
-                                onShare = { sharePdf(context, doc) },
-                                onMoodle = { onMoodle(doc) },
-                                onAddPages = { onAddPages(doc) },
-                                onRename = { renaming = doc },
-                                onExport = { exporting = doc; exportLauncher.launch("${doc.name}.pdf") },
-                                onDelete = { deleting = doc },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
+                val list = docs.orEmpty()
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "hello") {
+                        val due = moodle.homework.count { it.status != null && !it.status.submitted }
+                        Greeting(
+                            firstName(moodle.userName),
+                            when {
+                                due > 0 -> "$due homework to hand in"
+                                list.isEmpty() -> "Ready when you are"
+                                else -> "${list.size} scan${if (list.size == 1) "" else "s"} saved"
+                            },
+                        )
+                    }
+                    item(key = "due-title") { SectionHeader("Due soon", if (moodle.connected) "See all" else null) { onMoodle(null) } }
+                    item(key = "due") { DueSoon(moodle, onOpen = { onMoodle(null) }) }
+                    item(key = "scans-title") { SectionHeader("Your scans") }
+                    if (docs != null && docs.isEmpty()) item(key = "empty") { EmptyState() }
+                    itemsIndexed(list, key = { _, d -> d.file.path }) { i, doc ->
+                        ScanRow(
+                            index = i,
+                            doc = doc,
+                            store = store,
+                            onOpen = { openPdf(context, doc) },
+                            onShare = { sharePdf(context, doc) },
+                            onMoodle = { onMoodle(doc) },
+                            onAddPages = { onAddPages(doc) },
+                            onRename = { renaming = doc },
+                            onExport = { exporting = doc; exportLauncher.launch("${doc.name}.pdf") },
+                            onDelete = { deleting = doc },
+                            modifier = Modifier.animateItem(),
+                        )
                     }
                 }
             }
         }
+      }
 
         // Rename: a panel that rides on top of the keyboard, so the name is always visible.
         BottomPanel(visible = renaming != null, onDismiss = { renaming = null }) {
@@ -562,11 +576,11 @@ private fun UpdateBanner(rel: Updater.Release, progress: Float?, onInstall: () -
 @Composable
 private fun EmptyState() {
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        HoppingFrog(110.dp)
+        HoppingFrog(96.dp)
         Spacer(Modifier.height(24.dp))
         Text("No scans yet", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))

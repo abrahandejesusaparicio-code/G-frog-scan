@@ -128,7 +128,7 @@ class MoodleModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
 
     var api by mutableStateOf(Moodle.restore(app)); private set
-    var userName by mutableStateOf<String?>(null); private set
+    var userName by mutableStateOf(app.getSharedPreferences("moodle_profile", 0).getString("name", null)); private set
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var courses by mutableStateOf<List<CourseRow>>(emptyList()); private set
@@ -169,7 +169,9 @@ class MoodleModel(app: Application) : AndroidViewModel(app) {
         Moodle.logout(ctx, forget)
         api = null
         loaded = false
-        userName = null; courses = emptyList(); homework = emptyList(); statuses.clear(); all = emptyList()
+        if (forget) ctx.getSharedPreferences("moodle_profile", 0).edit().clear().apply()
+        userName = if (forget) null else userName
+        courses = emptyList(); homework = emptyList(); statuses.clear(); all = emptyList()
     }
 
     fun ensureLoaded() { if (connected && !loaded && !loading) refresh() }
@@ -185,6 +187,7 @@ class MoodleModel(app: Application) : AndroidViewModel(app) {
             val si = withSession { it.siteInfo() }
             site = si
             userName = si.fullName
+            ctx.getSharedPreferences("moodle_profile", 0).edit().putString("name", si.fullName).apply()
             val cs = withSession { it.courses(si.userId) }
             val inProgress = withSession { it.inProgress() }
             all = withSession { it.assignments(cs.map { c -> c.id }) }
@@ -350,10 +353,10 @@ private fun openLink(context: Context, url: String) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MoodleScreen(model: MoodleModel, doc: ScanDoc?, onBack: () -> Unit, onSent: () -> Unit) {
+fun MoodleScreen(model: MoodleModel, doc: ScanDoc?, onBack: () -> Unit, onSent: () -> Unit, startWithSubjects: Boolean = false) {
     val context = LocalContext.current
     var picking by remember { mutableStateOf<Homework?>(null) }
-    var subjects by remember { mutableStateOf(false) }
+    var subjects by remember { mutableStateOf(startWithSubjects && model.connected) }
     var loginOpen by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showDone by remember { mutableStateOf(false) }
@@ -662,12 +665,7 @@ private fun HomeworkCard(index: Int, h: Homework, suggested: Boolean, uploading:
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     due, style = MaterialTheme.typography.bodySmall,
-                    color = when (tone) {
-                        Tone.BAD -> MaterialTheme.colorScheme.error
-                        Tone.GOOD -> FrogGreen
-                        Tone.WARN -> Color(0xFFEF6C00)
-                        Tone.PLAIN -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color = toneColor(tone),
                     fontWeight = if (tone == Tone.PLAIN) FontWeight.Normal else FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
@@ -681,7 +679,15 @@ private fun HomeworkCard(index: Int, h: Homework, suggested: Boolean, uploading:
     }
 }
 
-private enum class Tone { PLAIN, GOOD, WARN, BAD }
+enum class Tone { PLAIN, GOOD, WARN, BAD }
+
+@Composable
+fun toneColor(t: Tone): Color = when (t) {
+    Tone.BAD -> MaterialTheme.colorScheme.error
+    Tone.GOOD -> FrogGreen
+    Tone.WARN -> Color(0xFFEF6C00)
+    Tone.PLAIN -> MaterialTheme.colorScheme.onSurfaceVariant
+}
 
 private val shortDay = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
 
@@ -689,7 +695,7 @@ private val shortDay = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefaul
  * The date line of a homework card. Turned-in work says when and whether it was on time;
  * only work Moodle says is still missing can show "Overdue" in red.
  */
-private fun cardDateLine(h: Homework): Pair<String, Tone> {
+fun cardDateLine(h: Homework): Pair<String, Tone> {
     val s = h.status
     val due = s?.extensionDue?.takeIf { it > 0 } ?: h.a.due
     if (s?.submitted == true) {

@@ -72,16 +72,33 @@ val FrogGreen = Color(0xFF2E7D32)
 @Composable
 fun FrogTheme(content: @Composable () -> Unit) {
     val scheme = if (isSystemInDarkTheme()) {
+        // near-black, neutral greys with a hint of green (no purple tint)
         darkColorScheme(
             primary = Color(0xFF81C784), onPrimary = Color(0xFF0B2E0F),
             primaryContainer = Color(0xFF1B5E20), onPrimaryContainer = Color(0xFFC8E6C9),
-            secondaryContainer = Color(0xFF33691E), onSecondaryContainer = Color(0xFFDCEDC8),
+            secondaryContainer = Color(0xFF1F3A22), onSecondaryContainer = Color(0xFFDCEDC8),
+            background = Color(0xFF0B0D0C), onBackground = Color(0xFFE5E8E5),
+            surface = Color(0xFF0B0D0C), onSurface = Color(0xFFE5E8E5),
+            surfaceVariant = Color(0xFF242826), onSurfaceVariant = Color(0xFFB4BBB6),
+            surfaceContainerLowest = Color(0xFF070908),
+            surfaceContainerLow = Color(0xFF121513),
+            surfaceContainer = Color(0xFF171A18),
+            surfaceContainerHigh = Color(0xFF1E2220),
+            surfaceContainerHighest = Color(0xFF282C2A),
+            outline = Color(0xFF5B635E), outlineVariant = Color(0xFF2C312E),
         )
     } else {
         lightColorScheme(
             primary = FrogGreen, primaryContainer = Color(0xFFC8E6C9), onPrimaryContainer = Color(0xFF0B2E0F),
             secondaryContainer = Color(0xFFDCEDC8), onSecondaryContainer = Color(0xFF1B3A0E),
             surface = Color(0xFFFBFDF7), background = Color(0xFFFBFDF7),
+            surfaceVariant = Color(0xFFDDE5DA), onSurfaceVariant = Color(0xFF414941),
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = Color(0xFFF3F6EF),
+            surfaceContainer = Color(0xFFEDF1E9),
+            surfaceContainerHigh = Color(0xFFE7ECE3),
+            surfaceContainerHighest = Color(0xFFE1E7DD),
+            outlineVariant = Color(0xFFC1C9BF),
         )
     }
     MaterialTheme(colorScheme = scheme, content = content)
