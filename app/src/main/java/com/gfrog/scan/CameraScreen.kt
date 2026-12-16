@@ -184,7 +184,8 @@ fun CameraScreen(
     LaunchedEffect(hasPermission) {
         if (!hasPermission) return@LaunchedEffect
         analysis.setAnalyzer(analysisExecutor) { frame ->
-            val q = runCatching { DocDetector.detectFrame(frame, tracker.shown) }.getOrNull()
+            val q = runCatching { DocDetector.detectFrame(frame, tracker.shown) }
+                .onFailure { android.util.Log.w("GFrog", "live page detection failed", it) }.getOrNull()
             frame.close()
             liveQuad = tracker.update(q, System.currentTimeMillis())
         }
@@ -229,13 +230,16 @@ fun CameraScreen(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch { flashOverlay.snapTo(0.85f); flashOverlay.animateTo(0f, tween(320)) }
         val file = session.newPhotoFile()
+        // The live outline is measured on the upright portrait frame; it only matches the saved
+        // photo when the phone is held upright too.
+        val shown = liveQuad.takeIf { imageCapture.targetRotation == Surface.ROTATION_0 }
         capturing++
         imageCapture.takePicture(
             ImageCapture.OutputFileOptions.Builder(file).build(),
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    scope.launch { session.addPhoto(file); capturing-- }
+                    scope.launch { session.addPhoto(file, shown); capturing-- }
                 }
                 override fun onError(e: ImageCaptureException) {
                     capturing--

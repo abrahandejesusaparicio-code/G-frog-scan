@@ -49,8 +49,16 @@ class ScanSession(app: Application) : AndroidViewModel(app) {
 
     fun newPhotoFile(): File = File(dir, "p${nextId++}.jpg")
 
-    suspend fun addPhoto(file: File) {
-        val quad = withContext(worker) { runCatching { PageProcessor.detect(file.path) }.getOrNull() }
+    /**
+     * [shownOutline] is the page outline that was on screen when the shutter was pressed. It steers
+     * detection on the full photo, and is used as-is if the photo itself gives nothing better.
+     */
+    suspend fun addPhoto(file: File, shownOutline: Quad? = null) {
+        val quad = withContext(worker) {
+            runCatching { PageProcessor.detect(file.path, shownOutline) }
+                .onFailure { android.util.Log.w("GFrog", "page detection failed", it) }.getOrNull()
+        }
+            ?: shownOutline
         pages += Page(id = nextId++, src = file.path, quad = quad ?: Quad.FULL, detected = quad != null)
     }
 

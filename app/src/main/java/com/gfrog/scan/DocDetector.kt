@@ -6,6 +6,7 @@ import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.Point
+import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 import kotlin.math.abs
@@ -42,22 +43,29 @@ object DocDetector {
     private data class Line(val a: Double, val b: Double, val c: Double)
     private data class Seg(val len: Double, val line: Line, val mx: Double, val my: Double)
 
-    /** [channels] are 8-bit single-channel mats of the same size (≈500px on the long side). */
-    /** [prior] is the page found in the last frame: candidates near it win ties, so the live outline doesn't flip. */
-    fun detect(channels: List<Mat>, prior: Quad? = null): Quad? {
-        val w = channels[0].cols()
-        val h = channels[0].rows()
+    /**
+     * [gray] is the photo's brightness and [sat] its colorfulness (null if unknown), 8-bit, same size
+     * (≈500px on the long side). [prior] is the page found just before (last live frame, or the outline
+     * on screen when the shutter was pressed): candidates near it win ties.
+     */
+    fun detect(gray: Mat, sat: Mat?, prior: Quad? = null): Quad? {
+        val w = gray.cols()
+        val h = gray.rows()
         val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(9.0, 9.0))
         val sup = Mat.zeros(h, w, CvType.CV_8U)
         val g = Mat()
         val e = Mat()
-        for (ch in channels) {
+        val cleanGray = Mat()
+        for (ch in listOfNotNull(gray, sat)) {
             Imgproc.GaussianBlur(ch, g, Size(5.0, 5.0), 0.0)
             // closing wipes out handwriting / grid lines so only big edges remain
             Imgproc.morphologyEx(g, g, Imgproc.MORPH_CLOSE, kernel, Point(-1.0, -1.0), 2)
+            if (ch === gray) g.copyTo(cleanGray)
             Imgproc.Canny(g, e, 15.0, 45.0)
             Core.bitwise_or(sup, e, sup)
         }
+        val notPaper = notPaperMask(cleanGray, sat, kernel)
+        cleanGray.release()
         val lines = Mat()
         Imgproc.HoughLinesP(sup, lines, 1.0, Math.PI / 180, 40, min(w, h) * 0.2, 15.0)
         Imgproc.dilate(sup, sup, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
@@ -100,6 +108,8 @@ object DocDetector {
         var best: Array<DoubleArray>? = null
         var bestScore = -1.0
         val area = w.toDouble() * h
+        val mask = Mat.zeros(h, w, CvType.CV_8U)
+        val poly = org.opencv.core.MatOfPoint()
         for (t in tops) for (r in rights) for (b in bottoms) for (l in lefts) {
             val q = arrayOf(
                 intersect(t, l) ?: continue, intersect(t, r) ?: continue,
@@ -123,8 +133,17 @@ object DocDetector {
                 for (i in 0 until 4) d = max(d, hypot(q[i][0] / (w - 1) - prior.points[i].x, q[i][1] / (h - 1) - prior.points[i].y))
                 if (d < 0.05) score *= 1.3
             }
+            if (score <= bestScore) continue
+            // A page is paper all the way through: an outline that also takes in desk, calculator
+            // or jeans is too big. (Only checked for candidates that could still win.)
+            mask.setTo(Scalar(0.0))
+            poly.fromArray(*q.map { Point(it[0], it[1]) }.toTypedArray())
+            Imgproc.fillConvexPoly(mask, poly, Scalar(255.0))
+            val junk = Core.mean(notPaper, mask).`val`[0] / 255
+            score *= (1 - junk).pow(2)
             if (score > bestScore) { bestScore = score; best = q }
         }
+        listOf(mask, poly, notPaper).forEach { it.release() }
         val q = best ?: return null
         fun norm(p: DoubleArray) = Offset(
             (p[0].coerceIn(0.0, w - 1.0) / (w - 1)).toFloat(),
@@ -133,28 +152,82 @@ object DocDetector {
         return Quad(norm(q[0]), norm(q[1]), norm(q[2]), norm(q[3]))
     }
 
-    /** Live preview: uses only the Y (brightness) plane of a camera frame. */
+    /**
+     * 255 where the photo does NOT look like paper. "Paper" means: like the middle of the photo
+     * (where the page almost always is), so white, cream or colored sheets all work.
+     * [cleanGray] has the handwriting already wiped out.
+     */
+    private fun notPaperMask(cleanGray: Mat, sat: Mat?, kernel: Mat): Mat {
+        val w = cleanGray.cols(); val h = cleanGray.rows()
+        val center = org.opencv.core.Rect((w * 0.35).toInt(), (h * 0.35).toInt(), max(1, (w * 0.3).toInt()), max(1, (h * 0.3).toInt()))
+        val paper = Mat()
+        Imgproc.threshold(cleanGray, paper, median(cleanGray, center) * 0.6, 255.0, Imgproc.THRESH_BINARY)
+        if (sat != null) {
+            // ink is colorful too: opening removes thin bright strokes from the color channel
+            val s = Mat()
+            Imgproc.GaussianBlur(sat, s, Size(5.0, 5.0), 0.0)
+            Imgproc.morphologyEx(s, s, Imgproc.MORPH_OPEN, kernel, Point(-1.0, -1.0), 2)
+            val ref = median(s, center)
+            val sameColor = Mat()
+            Core.inRange(s, Scalar(ref - 44), Scalar(ref + 44), sameColor)
+            Core.bitwise_and(paper, sameColor, paper)
+            s.release(); sameColor.release()
+        }
+        Core.bitwise_not(paper, paper)
+        return paper
+    }
+
+    /** Median value of an 8-bit single-channel mat inside [area]. */
+    private fun median(m: Mat, area: org.opencv.core.Rect): Double {
+        val sub = m.submat(area)
+        val c = sub.clone()
+        sub.release()
+        val bytes = ByteArray(c.total().toInt())
+        c.get(0, 0, bytes)
+        c.release()
+        val hist = IntArray(256)
+        for (v in bytes) hist[v.toInt() and 0xFF]++
+        var acc = 0
+        for (i in 0 until 256) { acc += hist[i]; if (acc * 2 >= bytes.size) return i.toDouble() }
+        return 255.0
+    }
+
+    /** Live preview: brightness (Y plane) plus colorfulness from the U/V planes of a camera frame. */
     fun detectFrame(image: ImageProxy, prior: Quad? = null): Quad? {
+        val iw = image.width; val ih = image.height
         val plane = image.planes[0]
         val buf = plane.buffer
         val rowStride = plane.rowStride
-        val full = Mat(image.height, image.width, CvType.CV_8UC1)
-        val row = ByteArray(image.width)
-        for (y in 0 until image.height) {
+        val full = Mat(ih, iw, CvType.CV_8UC1)
+        val row = ByteArray(iw)
+        for (y in 0 until ih) {
             buf.position(y * rowStride)
-            buf.get(row, 0, image.width)
+            buf.get(row, 0, iw)
             full.put(y, 0, row)
         }
-        val scale = 360.0 / max(image.width, image.height)
-        val small = Mat()
-        Imgproc.resize(full, small, Size(image.width * scale, image.height * scale), 0.0, 0.0, Imgproc.INTER_AREA)
-        full.release()
-        when (image.imageInfo.rotationDegrees) {
-            90 -> Core.rotate(small, small, Core.ROTATE_90_CLOCKWISE)
-            180 -> Core.rotate(small, small, Core.ROTATE_180)
-            270 -> Core.rotate(small, small, Core.ROTATE_90_COUNTERCLOCKWISE)
+        // colorfulness at half resolution: how far U and V are from neutral gray
+        val cw = iw / 2; val chh = ih / 2
+        val u = image.planes[1]; val v = image.planes[2]
+        val chroma = ByteArray(cw * chh)
+        for (y in 0 until chh) for (x in 0 until cw) {
+            val du = abs((u.buffer.get(y * u.rowStride + x * u.pixelStride).toInt() and 0xFF) - 128)
+            val dv = abs((v.buffer.get(y * v.rowStride + x * v.pixelStride).toInt() and 0xFF) - 128)
+            chroma[y * cw + x] = min(255, max(du, dv) * 3).toByte()
         }
-        return detect(listOf(small), prior).also { small.release() }
+        val chromaMat = Mat(chh, cw, CvType.CV_8UC1).apply { put(0, 0, chroma) }
+        val scale = 360.0 / max(iw, ih)
+        val size = Size(iw * scale, ih * scale)
+        val small = Mat()
+        val smallSat = Mat()
+        Imgproc.resize(full, small, size, 0.0, 0.0, Imgproc.INTER_AREA)
+        Imgproc.resize(chromaMat, smallSat, size, 0.0, 0.0, Imgproc.INTER_AREA)
+        full.release(); chromaMat.release()
+        for (m in listOf(small, smallSat)) when (image.imageInfo.rotationDegrees) {
+            90 -> Core.rotate(m, m, Core.ROTATE_90_CLOCKWISE)
+            180 -> Core.rotate(m, m, Core.ROTATE_180)
+            270 -> Core.rotate(m, m, Core.ROTATE_90_COUNTERCLOCKWISE)
+        }
+        return detect(small, smallSat, prior).also { small.release(); smallSat.release() }
     }
 
     private fun intersect(l1: Line, l2: Line): DoubleArray? {
