@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -130,12 +131,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen(val depth: Int) { HOME(0), CAMERA(1), REVIEW(2), EDIT(3) }
+private enum class Screen(val depth: Int) { HOME(0), CAMERA(1), REVIEW(2), EDIT(3), MOODLE(4) }
 
 @Composable
 private fun App(store: ScanStore) {
     val context = LocalContext.current
     val session: ScanSession = viewModel()
+    val moodle: MoodleModel = viewModel()
+    var moodleDoc by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -151,17 +154,24 @@ private fun App(store: ScanStore) {
     fun refresh() = scope.launch { docs = withContext(Dispatchers.IO) { store.list() } }
     LaunchedEffect(Unit) { refresh() }
 
-    fun save(name: String, format: SaveAs) = scope.launch {
+    fun openMoodle(doc: ScanDoc?) {
+        moodleDoc = doc?.file?.path
+        moodle.send = null
+        screen = Screen.MOODLE
+    }
+
+    fun save(name: String, format: SaveAs, toMoodle: Boolean = false) = scope.launch {
         val pages = session.pages.toList()
         val total = pages.size
         val target = session.appendTo?.let { path -> docs?.firstOrNull { it.file.path == path } ?: ScanDoc(File(path), 0) }
         saveProgress = 0f
+        var saved: File? = null
         try {
             val msg = withContext(Dispatchers.Default) {
                 val step: (Int) -> Unit = { saveProgress = it.toFloat() / total }
                 when {
                     target != null -> { store.appendPages(target, pages, step); "Added $total page${if (total == 1) "" else "s"}" }
-                    format == SaveAs.PDF -> { store.savePdf(pages, name, step); "PDF saved" }
+                    format == SaveAs.PDF -> { saved = store.savePdf(pages, name, step); "PDF saved" }
                     else -> {
                         val fmt = if (format == SaveAs.JPG) ImageFormat.JPG else ImageFormat.PNG
                         store.saveImages(pages, name, fmt, step)
@@ -170,9 +180,16 @@ private fun App(store: ScanStore) {
                 }
             }
             session.clear()
-            screen = Screen.HOME
-            refresh()
-            celebrate = msg
+            val file = saved
+            if (toMoodle && file != null) {
+                docs = withContext(Dispatchers.IO) { store.list() }
+                openMoodle(docs?.firstOrNull { it.file.path == file.path } ?: ScanDoc(file, total))
+                Toast.makeText(context, "PDF saved. Now pick the homework.", Toast.LENGTH_SHORT).show()
+            } else {
+                screen = Screen.HOME
+                refresh()
+                celebrate = msg
+            }
         } catch (e: Exception) {
             Toast.makeText(context, "Couldn't save: ${e.message}", Toast.LENGTH_LONG).show()
         } finally {
@@ -208,6 +225,7 @@ private fun App(store: ScanStore) {
                     onScan = { session.clear(); screen = Screen.CAMERA },
                     onImported = { screen = Screen.REVIEW },
                     onAddPages = { doc -> session.clear(); session.appendTo = doc.file.path; screen = Screen.CAMERA },
+                    onMoodle = ::openMoodle,
                     onChanged = { refresh() },
                 )
                 Screen.CAMERA -> {
@@ -223,8 +241,15 @@ private fun App(store: ScanStore) {
                     onEdit = { editing = it.id; screen = Screen.EDIT },
                     onDiscard = { session.clear(); screen = Screen.HOME },
                     onSave = { name, format -> save(name, format) },
+                    onSaveToMoodle = { name -> save(name, SaveAs.PDF, toMoodle = true) },
                 )
                 Screen.EDIT -> EditPageScreen(session, editing, onClose = { screen = Screen.REVIEW })
+                Screen.MOODLE -> MoodleScreen(
+                    model = moodle,
+                    doc = moodleDoc?.let { path -> docs?.firstOrNull { it.file.path == path } ?: File(path).takeIf { it.exists() }?.let { ScanDoc(it, 0) } },
+                    onBack = { moodle.send = null; screen = Screen.HOME; refresh() },
+                    onSent = { moodle.send = null; screen = Screen.HOME; refresh() },
+                )
             }
         }
 
@@ -256,6 +281,7 @@ private fun HomeScreen(
     onScan: () -> Unit,
     onImported: () -> Unit,
     onAddPages: (ScanDoc) -> Unit,
+    onMoodle: (ScanDoc?) -> Unit,
     onChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -333,6 +359,11 @@ private fun HomeScreen(
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Menu") }
                             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("Moodle homework") },
+                                    leadingIcon = { Icon(Icons.Outlined.School, null) },
+                                    onClick = { menu = false; onMoodle(null) },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Check for updates") },
                                     leadingIcon = { Icon(Icons.Outlined.SystemUpdate, null) },
                                     onClick = { menu = false; checkNow() },
@@ -398,6 +429,7 @@ private fun HomeScreen(
                                 store = store,
                                 onOpen = { openPdf(context, doc) },
                                 onShare = { sharePdf(context, doc) },
+                                onMoodle = { onMoodle(doc) },
                                 onAddPages = { onAddPages(doc) },
                                 onRename = { renaming = doc },
                                 onExport = { exporting = doc; exportLauncher.launch("${doc.name}.pdf") },
@@ -418,7 +450,11 @@ private fun HomeScreen(
                 LaunchedEffect(doc) { delay(250); runCatching { focus.requestFocus() } }
                 fun done() {
                     renaming = null
-                    scope.launch { withContext(Dispatchers.IO) { store.rename(doc, text.text) }; onChanged() }
+                    scope.launch {
+                        val to = withContext(Dispatchers.IO) { store.rename(doc, text.text) }
+                        SentLog.rename(context, doc.file.name, to.name)
+                        onChanged()
+                    }
                 }
                 Text("Rename", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
@@ -453,7 +489,7 @@ private fun HomeScreen(
                     Button(
                         onClick = {
                             deleting = null
-                            scope.launch { withContext(Dispatchers.IO) { store.delete(doc) }; onChanged() }
+                            scope.launch { withContext(Dispatchers.IO) { store.delete(doc) }; SentLog.forget(context, doc.file.name); onChanged() }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.weight(1f).height(50.dp),
@@ -528,6 +564,7 @@ private fun ScanRow(
     store: ScanStore,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onMoodle: () -> Unit,
     onAddPages: () -> Unit,
     onRename: () -> Unit,
     onExport: () -> Unit,
@@ -583,7 +620,13 @@ private fun ScanRow(
                     DateUtils.getRelativeTimeSpanString(doc.modified).toString(),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val sent = remember(doc.file.name, doc.modified) { SentLog.label(context, doc.file.name) }
+                if (sent != null) Text(
+                    "Moodle: $sent", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
+                )
             }
+            IconButton(onClick = onMoodle) { Icon(Icons.Outlined.School, "Send to Moodle", tint = MaterialTheme.colorScheme.primary) }
             IconButton(onClick = onShare) { Icon(Icons.Outlined.Share, "Share") }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }

@@ -43,7 +43,8 @@ object DocDetector {
     private data class Seg(val len: Double, val line: Line, val mx: Double, val my: Double)
 
     /** [channels] are 8-bit single-channel mats of the same size (≈500px on the long side). */
-    fun detect(channels: List<Mat>): Quad? {
+    /** [prior] is the page found in the last frame: candidates near it win ties, so the live outline doesn't flip. */
+    fun detect(channels: List<Mat>, prior: Quad? = null): Quad? {
         val w = channels[0].cols()
         val h = channels[0].rows()
         val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(9.0, 9.0))
@@ -116,7 +117,12 @@ object DocDetector {
                 sum += f; worst = min(worst, f)
             }
             if (worst < 0.2) continue
-            val score = (sum / 4).pow(2) * a.pow(0.3)
+            var score = (sum / 4).pow(2) * a.pow(0.3)
+            if (prior != null) {
+                var d = 0.0
+                for (i in 0 until 4) d = max(d, hypot(q[i][0] / (w - 1) - prior.points[i].x, q[i][1] / (h - 1) - prior.points[i].y))
+                if (d < 0.05) score *= 1.3
+            }
             if (score > bestScore) { bestScore = score; best = q }
         }
         val q = best ?: return null
@@ -128,7 +134,7 @@ object DocDetector {
     }
 
     /** Live preview: uses only the Y (brightness) plane of a camera frame. */
-    fun detectFrame(image: ImageProxy): Quad? {
+    fun detectFrame(image: ImageProxy, prior: Quad? = null): Quad? {
         val plane = image.planes[0]
         val buf = plane.buffer
         val rowStride = plane.rowStride
@@ -148,7 +154,7 @@ object DocDetector {
             180 -> Core.rotate(small, small, Core.ROTATE_180)
             270 -> Core.rotate(small, small, Core.ROTATE_90_COUNTERCLOCKWISE)
         }
-        return detect(listOf(small)).also { small.release() }
+        return detect(listOf(small), prior).also { small.release() }
     }
 
     private fun intersect(l1: Line, l2: Line): DoubleArray? {
@@ -207,5 +213,71 @@ object DocDetector {
         }
         if (inside < n * 0.5) return 0.0
         return credit / inside
+    }
+}
+
+/**
+ * Steadies the live outline. Each corner follows the median of the last few detections
+ * (so one bad frame can't yank it), wobbles under ~1% are ignored, a detection far from
+ * the current outline must repeat for a few frames before the outline jumps to it, and a
+ * page that drops out for a moment stays on screen.
+ */
+class QuadTracker {
+    var shown: Quad? = null
+        private set
+    private val recent = ArrayDeque<Quad>()
+    private var candidate: Quad? = null
+    private var hits = 0
+    private var lastSeen = 0L
+
+    fun update(q: Quad?, now: Long): Quad? {
+        if (q == null) {
+            if (now - lastSeen > 700) reset()
+            return shown
+        }
+        val s = shown
+        if (s != null && dist(s, q) < 0.07) {
+            lastSeen = now
+            candidate = null; hits = 0
+            recent.addLast(q)
+            while (recent.size > 5) recent.removeFirst()
+            shown = follow(s, median(recent))
+            return shown
+        }
+        // a new or different page: wait until it shows up consistently
+        val c = candidate
+        if (c != null && dist(c, q) < 0.05) { hits++; candidate = q } else { candidate = q; hits = 1 }
+        if (hits >= if (s == null) 2 else 3) {
+            shown = q; recent.clear(); recent.addLast(q)
+            candidate = null; hits = 0; lastSeen = now
+        } else if (s != null && now - lastSeen > 700) {
+            reset()
+        }
+        return shown
+    }
+
+    private fun reset() { shown = null; candidate = null; hits = 0; recent.clear() }
+
+    private fun dist(a: Quad, b: Quad) = a.points.zip(b.points).maxOf { (p, r) -> (p - r).getDistance() }
+
+    private fun median(list: Collection<Quad>): Quad {
+        fun med(v: List<Float>) = v.sorted()[v.size / 2]
+        val pts = (0 until 4).map { i ->
+            Offset(med(list.map { it.points[i].x }), med(list.map { it.points[i].y }))
+        }
+        return Quad(pts[0], pts[1], pts[2], pts[3])
+    }
+
+    /** Each corner moves part of the way; jitter under 1% is ignored. */
+    private fun follow(from: Quad, to: Quad): Quad {
+        val pts = from.points.zip(to.points).map { (p, r) ->
+            val d = (r - p).getDistance()
+            when {
+                d < 0.01f -> p
+                d < 0.03f -> p + (r - p) * 0.35f
+                else -> p + (r - p) * 0.65f
+            }
+        }
+        return Quad(pts[0], pts[1], pts[2], pts[3])
     }
 }

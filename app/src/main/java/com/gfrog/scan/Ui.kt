@@ -99,49 +99,10 @@ fun Modifier.bouncy(interaction: MutableInteractionSource): Modifier {
     return this.scale(s)
 }
 
-/** The app's frog, hopping every couple of seconds. */
+/** The app's frog, hopping every couple of seconds and blinking now and then. */
 @Composable
-fun HoppingFrog(size: Dp, modifier: Modifier = Modifier, hop: Boolean = true) {
-    val t = rememberInfiniteTransition(label = "frog")
-    val y by t.animateFloat(
-        initialValue = 0f, targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            keyframes {
-                durationMillis = 2200
-                0f at 0; 0f at 1300
-                -0.22f at 1550 using FastOutSlowInEasing
-                0f at 1800; -0.06f at 1920; 0f at 2050
-            },
-        ),
-        label = "hop",
-    )
-    val squash by t.animateFloat(
-        initialValue = 1f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            keyframes {
-                durationMillis = 2200
-                1f at 0; 1f at 1200; 0.85f at 1300; 1.08f at 1550; 0.9f at 1800; 1f at 1950
-            },
-        ),
-        label = "squash",
-    )
-    Box(
-        modifier
-            .size(size)
-            .graphicsLayer {
-                if (hop) {
-                    translationY = y * size.toPx()
-                    scaleY = squash
-                    scaleX = 2f - squash
-                    transformOrigin = TransformOrigin(0.5f, 1f)
-                }
-            }
-            .clip(CircleShape)
-            .background(FrogGreen),
-    ) {
-        Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize().scale(1.45f))
-    }
-}
+fun HoppingFrog(size: Dp, modifier: Modifier = Modifier, hop: Boolean = true) =
+    Frog(FrogMood.IDLE, size, modifier, hop = hop)
 
 /**
  * A panel that slides up from the bottom over a dimmed background. It rides on top

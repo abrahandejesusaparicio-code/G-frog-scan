@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropFree
@@ -104,6 +105,7 @@ fun ReviewScreen(
     onEdit: (Page) -> Unit,
     onDiscard: () -> Unit,
     onSave: (name: String, format: SaveAs) -> Unit,
+    onSaveToMoodle: (name: String) -> Unit,
 ) {
     var showSave by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -197,6 +199,7 @@ fun ReviewScreen(
                 pageCount = session.pages.size,
                 progress = progress,
                 onSave = onSave,
+                onSaveToMoodle = onSaveToMoodle,
             )
         }
 
@@ -228,6 +231,7 @@ private fun SavePanel(
     pageCount: Int,
     progress: Float?,
     onSave: (String, SaveAs) -> Unit,
+    onSaveToMoodle: (String) -> Unit,
 ) {
     val default = remember { ScanStore.defaultName() }
     var name by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -274,10 +278,14 @@ private fun SavePanel(
     }
     Spacer(Modifier.height(16.dp))
     AnimatedVisibility(saving) {
-        LinearProgressIndicator(
-            progress = { progress ?: 0f },
-            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).height(6.dp).clip(CircleShape),
-        )
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Frog(FrogMood.PROCESSING, 44.dp, hop = false)
+            Spacer(Modifier.width(12.dp))
+            LinearProgressIndicator(
+                progress = { progress ?: 0f },
+                modifier = Modifier.weight(1f).height(6.dp).clip(CircleShape),
+            )
+        }
     }
     val interaction = remember { MutableInteractionSource() }
     Button(
@@ -294,6 +302,18 @@ private fun SavePanel(
             },
             fontWeight = FontWeight.Bold,
         )
+    }
+    AnimatedVisibility(appendToName == null && format == SaveAs.PDF && !saving) {
+        val i = remember { MutableInteractionSource() }
+        androidx.compose.material3.OutlinedButton(
+            onClick = { keyboard?.hide(); onSaveToMoodle(name.text) },
+            interactionSource = i,
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp).bouncy(i),
+        ) {
+            Icon(Icons.Outlined.School, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Save & send to Moodle", fontWeight = FontWeight.Bold)
+        }
     }
 }
 

@@ -164,7 +164,7 @@ fun CameraScreen(
             .build()
     }
     var liveQuad by remember { mutableStateOf<Quad?>(null) }
-    var lastSeen by remember { mutableStateOf(0L) }
+    val tracker = remember { QuadTracker() }
     val analysis = remember {
         ImageAnalysis.Builder()
             .setResolutionSelector(
@@ -184,10 +184,9 @@ fun CameraScreen(
     LaunchedEffect(hasPermission) {
         if (!hasPermission) return@LaunchedEffect
         analysis.setAnalyzer(analysisExecutor) { frame ->
-            val q = runCatching { DocDetector.detectFrame(frame) }.getOrNull()
+            val q = runCatching { DocDetector.detectFrame(frame, tracker.shown) }.getOrNull()
             frame.close()
-            if (q != null) { liveQuad = q; lastSeen = System.currentTimeMillis() }
-            else if (System.currentTimeMillis() - lastSeen > 600) liveQuad = null
+            liveQuad = tracker.update(q, System.currentTimeMillis())
         }
         val provider = withContext(Dispatchers.IO) { ProcessCameraProvider.getInstance(context).get() }
         val preview = Preview.Builder().setResolutionSelector(ratio).build()
@@ -311,8 +310,16 @@ fun CameraScreen(
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp),
             label = "hint",
         ) {
-            Surface(shape = RoundedCornerShape(50), color = if (liveQuad != null && it.startsWith("Page")) FrogGreen else Color.Black.copy(alpha = 0.55f)) {
-                Text(it, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+            val found = it.startsWith("Page found")
+            Surface(shape = RoundedCornerShape(50), color = if (found) FrogGreen else Color.Black.copy(alpha = 0.55f)) {
+                Row(Modifier.padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Frog(
+                        when { it == "Importing…" -> FrogMood.PROCESSING; found -> FrogMood.IDLE; else -> FrogMood.SCANNING },
+                        26.dp, hop = false, props = false,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(it, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
 
