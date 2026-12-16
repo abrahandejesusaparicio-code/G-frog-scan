@@ -64,7 +64,10 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -299,8 +302,12 @@ private fun HomeScreen(
     LaunchedEffect(Unit) {
         if (Updater.dueForAutoCheck(context)) update = runCatching { Updater.checkForUpdate(context) }.getOrNull()
     }
+    var checking by remember { mutableStateOf(false) }
     fun checkNow() = scope.launch {
+        if (checking) return@launch
+        checking = true
         runCatching { Updater.checkForUpdate(context) }
+            .also { checking = false }
             .onSuccess {
                 update = it
                 if (it == null) Toast.makeText(context, "You're up to date (v${Updater.currentVersion(context)})", Toast.LENGTH_SHORT).show()
@@ -355,6 +362,20 @@ private fun HomeScreen(
                         }
                     },
                     actions = {
+                        val updInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = { if (update == null) checkNow() },
+                            interactionSource = updInteraction,
+                            modifier = Modifier.bouncy(updInteraction),
+                        ) {
+                            when {
+                                checking -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                update != null -> BadgedBox(badge = { Badge() }) {
+                                    Icon(Icons.Outlined.SystemUpdate, "Update ready", tint = MaterialTheme.colorScheme.primary)
+                                }
+                                else -> Icon(Icons.Outlined.SystemUpdate, "Check for updates")
+                            }
+                        }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Menu") }
                             DropdownMenu(menu, onDismissRequest = { menu = false }) {
