@@ -635,7 +635,7 @@ private fun HomeworkCard(index: Int, h: Homework, suggested: Boolean, uploading:
         appear.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow))
     }
     val interaction = remember { MutableInteractionSource() }
-    val (due, overdue) = dueText(h.status?.extensionDue?.takeIf { it > 0 } ?: h.a.due)
+    val (due, tone) = cardDateLine(h)
     val problem = h.a.pdfProblem()
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -662,8 +662,13 @@ private fun HomeworkCard(index: Int, h: Homework, suggested: Boolean, uploading:
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     due, style = MaterialTheme.typography.bodySmall,
-                    color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (overdue) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when (tone) {
+                        Tone.BAD -> MaterialTheme.colorScheme.error
+                        Tone.GOOD -> FrogGreen
+                        Tone.WARN -> Color(0xFFEF6C00)
+                        Tone.PLAIN -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (tone == Tone.PLAIN) FontWeight.Normal else FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
                 StatusChip(h.status)
@@ -676,10 +681,38 @@ private fun HomeworkCard(index: Int, h: Homework, suggested: Boolean, uploading:
     }
 }
 
+private enum class Tone { PLAIN, GOOD, WARN, BAD }
+
+private val shortDay = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
+
+/**
+ * The date line of a homework card. Turned-in work says when and whether it was on time;
+ * only work Moodle says is still missing can show "Overdue" in red.
+ */
+private fun cardDateLine(h: Homework): Pair<String, Tone> {
+    val s = h.status
+    val due = s?.extensionDue?.takeIf { it > 0 } ?: h.a.due
+    if (s?.submitted == true) {
+        val at = s.submittedAt
+        if (at <= 0) return "Turned in" to Tone.GOOD
+        val day = Instant.ofEpochSecond(at).atZone(ZoneId.systemDefault()).format(shortDay)
+        return when {
+            due == 0L || at <= due -> "Turned in $day · on time" to Tone.GOOD
+            else -> "Turned in $day · late" to Tone.WARN
+        }
+    }
+    val (text, overdue) = dueText(due)
+    return when {
+        s == null -> text to Tone.PLAIN // status unknown: don't claim it's overdue
+        overdue -> text to Tone.BAD
+        else -> text to Tone.PLAIN
+    }
+}
+
 @Composable
 private fun StatusChip(s: SubmissionStatus?) {
     val (label, color) = when {
-        s == null -> "?" to MaterialTheme.colorScheme.outline
+        s == null -> "Couldn't check" to MaterialTheme.colorScheme.outline
         s.submitted -> "Turned in" to FrogGreen
         s.status == "draft" -> "Draft" to Color(0xFFEF6C00)
         s.status == "reopened" -> "Reopened" to Color(0xFFEF6C00)

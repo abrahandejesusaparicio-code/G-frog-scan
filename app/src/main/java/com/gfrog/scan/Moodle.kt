@@ -93,6 +93,8 @@ data class SubmissionStatus(
     val locked: Boolean,
     val graded: Boolean,
     val extensionDue: Long,
+    /** When the submission was last saved (unix seconds), 0 if never. */
+    val submittedAt: Long = 0,
 ) {
     val submitted get() = status == "submitted"
 }
@@ -304,7 +306,10 @@ class MoodleClient(private val token: String) : MoodleApi {
     override suspend fun status(assignId: Int): SubmissionStatus {
         val o = obj("mod_assign_get_submission_status", mapOf("assignid" to assignId))
         val last = o.optJSONObject("lastattempt") ?: JSONObject()
-        val sub = last.optJSONObject("submission")?.takeIf { it.length() > 0 } ?: last.optJSONObject("teamsubmission") ?: JSONObject()
+        // group assignments report the group's submission separately; whichever is turned in counts
+        val own = last.optJSONObject("submission")?.takeIf { it.length() > 0 }
+        val team = last.optJSONObject("teamsubmission")?.takeIf { it.length() > 0 }
+        val sub = listOfNotNull(own, team).firstOrNull { it.optString("status") == "submitted" } ?: own ?: team ?: JSONObject()
         val files = ArrayList<RemoteFile>()
         sub.optJSONArray("plugins")?.let { ps ->
             for (i in 0 until ps.length()) {
@@ -327,6 +332,7 @@ class MoodleClient(private val token: String) : MoodleApi {
             locked = last.optBoolean("locked", false),
             graded = last.optString("gradingstatus") == "graded",
             extensionDue = last.optLong("extensionduedate"),
+            submittedAt = sub.optLong("timemodified"),
         )
     }
 
@@ -530,14 +536,16 @@ object ActiveCourses {
 
 /** Assignments and their submission status, fetched a few at a time. */
 suspend fun loadStatuses(api: MoodleApi, list: List<Assignment>): Map<Int, SubmissionStatus?> = coroutineScope {
+    suspend fun one(a: Assignment) =
+        runCatching { api.status(a.id) }.getOrElse { if (it is MoodleException && it.sessionExpired) throw it else null }
     val gate = Semaphore(4)
-    list.map { a ->
-        async {
-            a.id to gate.withPermit {
-                runCatching { api.status(a.id) }.getOrElse { if (it is MoodleException && it.sessionExpired) throw it else null }
-            }
-        }
-    }.awaitAll().toMap()
+    val first = list.map { a -> async { a.id to gate.withPermit { one(a) } } }.awaitAll().toMap().toMutableMap()
+    // Moodle sometimes fails a few of these; ask again, one at a time, before giving up
+    for (a in list) if (first[a.id] == null) {
+        delay(300)
+        first[a.id] = one(a)
+    }
+    first
 }
 
 /** Fake Moodle for the emulator: log in with demo / demo on a debug build. */
@@ -583,7 +591,7 @@ class DemoMoodle : MoodleApi {
         submitted[assignId]?.let { return it }
         return when (assignId) {
             5 -> SubmissionStatus("draft", listOf(RemoteFile("repaso.pdf", "", 120_000)), true, true, false, false, 0)
-            7 -> SubmissionStatus("submitted", listOf(RemoteFile("cinematica.pdf", "", 300_000)), false, false, false, true, 0)
+            7 -> SubmissionStatus("submitted", listOf(RemoteFile("cinematica.pdf", "", 300_000)), false, false, false, true, 0, now - 13 * day)
             else -> SubmissionStatus("new", emptyList(), true, true, false, false, 0)
         }
     }
@@ -602,7 +610,7 @@ class DemoMoodle : MoodleApi {
     override suspend fun saveSubmission(assignId: Int, itemId: Long) {
         delay(400)
         val drafted = assignments(listOf(1, 2, 3, 4)).firstOrNull { it.id == assignId }?.drafts ?: true
-        submitted[assignId] = SubmissionStatus(if (drafted) "draft" else "submitted", drafts[itemId].orEmpty(), true, drafted, false, false, 0)
+        submitted[assignId] = SubmissionStatus(if (drafted) "draft" else "submitted", drafts[itemId].orEmpty(), true, drafted, false, false, 0, System.currentTimeMillis() / 1000)
     }
 
     override suspend fun submitForGrading(assignId: Int, acceptStatement: Boolean) {
