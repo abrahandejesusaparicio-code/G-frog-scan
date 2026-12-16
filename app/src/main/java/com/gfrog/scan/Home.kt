@@ -1,6 +1,24 @@
 package com.gfrog.scan
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.BadgedBox
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -177,35 +195,110 @@ private fun DrawerLabel(text: String) {
     )
 }
 
-/** The bottom bar: a rounded "composer" like the chat apps' message box. Tap it to scan. */
+enum class HomeTab { HOME, HOMEWORK, SCANS }
+
+/**
+ * The bottom of every main tab, laid out like the ChatGPT/Claude apps: a rounded
+ * "composer" bar (+ to import, tap to scan, camera on the right), and under it the tab icons.
+ */
 @Composable
-fun ScanBar(onScan: () -> Unit, onImport: () -> Unit, modifier: Modifier = Modifier) {
-    val barTap = remember { MutableInteractionSource() }
-    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp)) {
+fun HomeBottom(
+    tab: HomeTab,
+    onTab: (HomeTab) -> Unit,
+    pending: Int,
+    onScan: () -> Unit,
+    onImport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding()
+            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
+    ) {
+        val barTap = remember { MutableInteractionSource() }
         Surface(
-            shape = RoundedCornerShape(32.dp),
+            shape = RoundedCornerShape(30.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth().bouncy(barTap).clickable(barTap, indication = null, onClick = onScan),
+            modifier = Modifier.fillMaxWidth().height(60.dp).bouncy(barTap).clickable(barTap, indication = null, onClick = onScan),
         ) {
-            Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                val importTap = remember { MutableInteractionSource() }
-                Box(
-                    Modifier.size(48.dp).bouncy(importTap).clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .clickable(importTap, indication = null, onClick = onImport),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Outlined.PhotoLibrary, "Import photos") }
-                Text(
-                    "Scan a page…", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
-                )
-                val camTap = remember { MutableInteractionSource() }
-                Box(
-                    Modifier.size(52.dp).bouncy(camTap).clip(CircleShape).background(FrogGreen)
-                        .clickable(camTap, indication = null, onClick = onScan),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.CameraAlt, "Scan", tint = androidx.compose.ui.graphics.Color.White) }
+            Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Text("Scan a page…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val importTap = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.size(44.dp).bouncy(importTap).clip(CircleShape).clickable(importTap, indication = null, onClick = onImport),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Add, "Import photos", Modifier.size(28.dp)) }
+                    Spacer(Modifier.weight(1f))
+                    val camTap = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.size(44.dp).bouncy(camTap).clip(CircleShape).background(FrogGreen)
+                            .clickable(camTap, indication = null, onClick = onScan),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.CameraAlt, "Scan", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                }
             }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TabButton(tab == HomeTab.HOME, if (tab == HomeTab.HOME) Icons.Rounded.Home else Icons.Outlined.Home, "Home") { onTab(HomeTab.HOME) }
+            TabButton(tab == HomeTab.HOMEWORK, if (tab == HomeTab.HOMEWORK) Icons.Rounded.School else Icons.Outlined.School, "Homework", badge = pending) { onTab(HomeTab.HOMEWORK) }
+            TabButton(tab == HomeTab.SCANS, if (tab == HomeTab.SCANS) Icons.Rounded.GridView else Icons.Outlined.GridView, "Scans") { onTab(HomeTab.SCANS) }
+        }
+    }
+}
+
+@Composable
+private fun TabButton(selected: Boolean, icon: ImageVector, label: String, badge: Int = 0, onClick: () -> Unit) {
+    val tap = remember { MutableInteractionSource() }
+    val pill by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, tween(220), label = "pill",
+    )
+    val tint by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, tween(220), label = "tint",
+    )
+    Box(
+        Modifier.width(84.dp).height(48.dp).bouncy(tap).clip(RoundedCornerShape(24.dp)).background(pill)
+            .clickable(tap, indication = null, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        BadgedBox(badge = { if (badge > 0) Badge(containerColor = FrogGreen, contentColor = Color.White) { Text("$badge") } }) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
+        }
+    }
+}
+
+/** A round grey icon button, like the top corners of the chat apps. */
+@Composable
+fun CircleButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    val tap = remember { MutableInteractionSource() }
+    Box(
+        Modifier.padding(horizontal = 8.dp).size(46.dp).bouncy(tap).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(tap, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** Rounded search field for the Scans tab. */
+@Composable
+fun SearchPill(query: String, onQuery: (String) -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 16.dp).height(50.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Search your scans", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                BasicTextField(
+                    query, onQuery, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) Icon(
+                Icons.Rounded.Close, "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clip(CircleShape).clickable { onQuery("") }.padding(4.dp),
+            )
         }
     }
 }

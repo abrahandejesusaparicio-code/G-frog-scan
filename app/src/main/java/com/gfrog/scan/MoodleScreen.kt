@@ -353,10 +353,22 @@ private fun openLink(context: Context, url: String) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MoodleScreen(model: MoodleModel, doc: ScanDoc?, onBack: () -> Unit, onSent: () -> Unit, startWithSubjects: Boolean = false) {
+fun MoodleScreen(
+    model: MoodleModel,
+    doc: ScanDoc?,
+    onBack: () -> Unit,
+    onSent: () -> Unit,
+    startWithSubjects: Boolean = false,
+    onSubjectsShown: () -> Unit = {},
+    navigationIcon: (@Composable () -> Unit)? = null,
+    bottomBar: @Composable () -> Unit = {},
+) {
     val context = LocalContext.current
     var picking by remember { mutableStateOf<Homework?>(null) }
-    var subjects by remember { mutableStateOf(startWithSubjects && model.connected) }
+    var subjects by remember { mutableStateOf(false) }
+    LaunchedEffect(startWithSubjects, model.connected) {
+        if (startWithSubjects) { if (model.connected) subjects = true; onSubjectsShown() }
+    }
     var loginOpen by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showDone by remember { mutableStateOf(false) }
@@ -369,10 +381,10 @@ fun MoodleScreen(model: MoodleModel, doc: ScanDoc?, onBack: () -> Unit, onSent: 
         Scaffold(
             topBar = {
                 TopAppBar(
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                    navigationIcon = navigationIcon ?: { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                     title = {
                         Column {
-                            Text(if (doc != null) "Send to Moodle" else "Moodle", fontWeight = FontWeight.Bold)
+                            Text(if (doc != null) "Send to Moodle" else "Homework", fontWeight = FontWeight.Bold)
                             model.userName?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -393,6 +405,7 @@ fun MoodleScreen(model: MoodleModel, doc: ScanDoc?, onBack: () -> Unit, onSent: 
                     },
                 )
             },
+            bottomBar = bottomBar,
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
                 if (doc != null) DocHeader(doc)
